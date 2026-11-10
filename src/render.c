@@ -24,6 +24,17 @@ static gfx_sprite sprite_arena[SPRITE_ARENA_CAPACITY];
 static gfx_sprite* selector_sprites[SELECTOR_SPRITE_COUNT];
 static gfx_sprite* drag_piece_sprites[DRAG_PIECE_SPRITES];
 static uint8_t drag_piece_visible;
+static uint8_t sprites_dirty = FLAG_ON;
+
+static void set_sprite(gfx_sprite* sprite, uint8_t tile, uint16_t x, uint16_t y)
+{
+    if (sprite->tile != tile || sprite->x != x || sprite->y != y) {
+        sprite->tile = tile;
+        sprite->x = x;
+        sprite->y = y;
+        sprites_dirty = FLAG_ON;
+    }
+}
 
 static uint8_t tile_at_offset(uint8_t base_tile, uint8_t col, uint8_t row)
 {
@@ -47,6 +58,7 @@ static uint8_t piece_tile_y_from_board_coord(uint8_t board_coord)
 
 void render_splash(void)
 {
+    sprites_dirty = FLAG_ON;
     for (uint8_t y = 0; y < SCREEN_TILE_H; y++) {
         for (uint8_t x = 0; x < SCREEN_TILE_W; x++) {
             gfx_tilemap_place(&vctx, assets_get_splash_bg_tile(x, y), LAYER_BOARD, x, y);
@@ -71,6 +83,8 @@ void render_board(void)
 
 void render_clear_sprite_layer(void)
 {
+    /* A new game redraws the board and refreshes the hardware sprite table. */
+    sprites_dirty = FLAG_ON;
     for (uint8_t y = 0; y < SCREEN_TILE_H; y++) {
         for (uint8_t x = 0; x < SCREEN_TILE_W; x++) {
             gfx_tilemap_place(&vctx, EMPTY_TILE, LAYER_SPRITES, x, y);
@@ -140,6 +154,7 @@ gfx_error render_init_sprites(void)
     if (sprites_register_arena(sprite_arena, SPRITE_ARENA_CAPACITY) != GFX_SUCCESS) {
         return GFX_FAILURE;
     }
+    sprites_dirty = FLAG_ON;
 
     /* Register dragged piece first so the hand selector renders above it. */
     for (uint8_t i = 0; i < DRAG_PIECE_SPRITES; i++) {
@@ -162,11 +177,11 @@ gfx_error render_init_sprites(void)
 
 void render_set_selector_pixel(uint16_t pixel_x, uint16_t pixel_y, uint8_t tile, uint8_t visible)
 {
-    gfx_sprite* sprite = selector_sprites[0];
-
-    sprite->tile = visible ? tile : EMPTY_TILE;
-    sprite->x = sprite_pos_from_pixel(pixel_x);
-    sprite->y = sprite_pos_from_pixel(pixel_y);
+    set_sprite(
+        selector_sprites[0],
+        visible ? tile : EMPTY_TILE,
+        sprite_pos_from_pixel(pixel_x),
+        sprite_pos_from_pixel(pixel_y));
 }
 
 void render_set_piece(uint8_t piece_index, uint8_t board_x, uint8_t board_y, uint8_t player_piece, uint8_t king)
@@ -214,11 +229,11 @@ void render_set_drag_piece(uint16_t pixel_x, uint16_t pixel_y, uint8_t player_pi
     drag_piece_visible = FLAG_ON;
     for (uint8_t row = 0; row < CHECKERS_PIECE_TILE_H; row++) {
         for (uint8_t col = 0; col < CHECKERS_PIECE_TILE_W; col++) {
-            gfx_sprite* sprite = drag_piece_sprites[sprite_index];
-
-            sprite->tile = tile_at_offset(base_tile, col, row);
-            sprite->x = (uint16_t)(pixel_x + ((uint16_t)col * TILE_PIXELS) + TILE_PIXELS);
-            sprite->y = (uint16_t)(pixel_y + ((uint16_t)row * TILE_PIXELS) + TILE_PIXELS);
+            set_sprite(
+                drag_piece_sprites[sprite_index],
+                tile_at_offset(base_tile, col, row),
+                sprite_pos_from_pixel((uint16_t)(pixel_x + ((uint16_t)col * TILE_PIXELS))),
+                sprite_pos_from_pixel((uint16_t)(pixel_y + ((uint16_t)row * TILE_PIXELS))));
             sprite_index++;
         }
     }
@@ -236,8 +251,11 @@ void render_move_drag_piece(uint16_t pixel_x, uint16_t pixel_y)
         for (uint8_t col = 0; col < CHECKERS_PIECE_TILE_W; col++) {
             gfx_sprite* sprite = drag_piece_sprites[sprite_index];
 
-            sprite->x = (uint16_t)(pixel_x + ((uint16_t)col * TILE_PIXELS) + TILE_PIXELS);
-            sprite->y = (uint16_t)(pixel_y + ((uint16_t)row * TILE_PIXELS) + TILE_PIXELS);
+            set_sprite(
+                sprite,
+                sprite->tile,
+                sprite_pos_from_pixel((uint16_t)(pixel_x + ((uint16_t)col * TILE_PIXELS))),
+                sprite_pos_from_pixel((uint16_t)(pixel_y + ((uint16_t)row * TILE_PIXELS))));
             sprite_index++;
         }
     }
@@ -246,12 +264,16 @@ void render_move_drag_piece(uint16_t pixel_x, uint16_t pixel_y)
 void render_clear_drag_piece(void)
 {
     for (uint8_t i = 0; i < DRAG_PIECE_SPRITES; i++) {
-        drag_piece_sprites[i]->tile = EMPTY_TILE;
+        gfx_sprite* sprite = drag_piece_sprites[i];
+
+        set_sprite(sprite, EMPTY_TILE, sprite->x, sprite->y);
     }
     drag_piece_visible = FLAG_OFF;
 }
 
 void render_draw_sprites(void)
 {
-    sprites_render(&vctx);
+    if (sprites_dirty && sprites_render(&vctx) == GFX_SUCCESS) {
+        sprites_dirty = FLAG_OFF;
+    }
 }
